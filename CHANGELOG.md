@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.0
+
+- `control-panel-card` 2.3.0: toggle rows can print words beside the switch itself. `left_label` is shown for the
+  off side and `right_label` for the on side (`invert` swaps them). The active side is highlighted and tapping the
+  other word flips the switch. Without them nothing changes. Example: `left_label: Manual`, `right_label: Automatic`.
+
 ## 1.6.0
 
 - Hold-until-Apply fail-safe, so one stray tap cannot change something that costs money (for example the
