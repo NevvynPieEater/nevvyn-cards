@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.1
+
+- `control-panel-card` 2.5.0: a side-to-side switch can now sit on a number or drop-down. Give the row
+  `type: toggle`, `on_value` (right side) and `off_value` (left side), for example 100 and 80 on a target-% helper.
+  If the entity holds any other value (set by a slider elsewhere) neither side is lit, the knob sits in the middle
+  and the row shows "Overridden (90%)" with an amber marker. Tapping a side sets that value and ends the override.
+  Works with input_number / number and input_select / select. Nothing changes for existing rows.
+
 ## 1.8.0
 
 - `control-panel-card` 2.4.0: double-tap buttons. `double_tap: true` (card-wide, or per row, with `double_tap: false`

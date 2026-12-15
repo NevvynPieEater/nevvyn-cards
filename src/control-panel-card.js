@@ -1,5 +1,5 @@
 /**
- * control-panel-card.js  v2.4.0  (formerly toggle-info-card.js)
+ * control-panel-card.js  v2.5.0  (formerly toggle-info-card.js)
  *
  * A Lovelace card that lists settings (toggles, sliders, selects, times, buttons, read-only values) with
  * a one-line brief for each and a round "?" button. Tapping the "?" opens a
@@ -33,6 +33,13 @@
  *       left_label: Manual      # optional words printed beside the switch itself: left_label is shown for the
  *       right_label: Automatic  #   OFF side, right_label for the ON side; the side that is active is highlighted
  *                               #   and tapping the other word flips the switch. (invert swaps the sides.)
+ *     - entity: input_number.target_soc                    # a side-to-side switch on a NUMBER or DROP-DOWN
+ *       type: toggle            #   (type: toggle is required for these). The switch picks one of two values:
+ *       on_value: 100           #   right side = on_value, left side = off_value. If the entity holds anything
+ *       off_value: 80           #   else (set from a slider somewhere else) neither side is lit, the knob sits
+ *       left_label: 80%         #   in the middle and "Overridden (90%)" is shown. Tapping a side sets that value
+ *       right_label: 100%       #   again, which ends the override. Works with input_number / number (set_value)
+ *                               #   and input_select / select (select_option).
  *     - entity: input_number.ess_overnight_target_soc      # slider (input_number / number)
  *       min: 50                 # optional - defaults to the entity's own min / max / step
  *       max: 100
@@ -77,7 +84,7 @@
  * `invert` also works on a binary_sensor shown as a read-only indicator.
  */
 (() => {
-  const VERSION = '2.4.0';
+  const VERSION = '2.5.0';
   if (customElements.get('control-panel-card')) return;
 
   /* ---------- tiny helpers ---------- */
@@ -132,6 +139,15 @@
     }
     .ctl.lr .sl.active, .ctl.lr .sr.active { opacity: 1; font-weight: 700; color: var(--tic-accent); }
     .ctl.lr .sl:disabled, .ctl.lr .sr:disabled { cursor: default; }
+    .ctl.toggle.lr { flex-wrap: wrap; justify-content: flex-end; }
+    .ctl .ovr { display: none; flex-basis: 100%; text-align: right; font-size: 0.72rem; font-weight: 700; color: var(--warning-color, #ffa600); }
+    .ctl.over .ovr { display: block; }
+    .ctl.over .sw .knob { left: 11px; }
+    .lcars .ctl.over .track::after { content: "SET"; color: #000; }
+    .lcars .ctl.over .track { background: var(--lc-o); }
+    .row[data-state="over"] { border-left-color: var(--warning-color, #ffa600); }
+    .row[data-state="over"] ha-icon { color: var(--warning-color, #ffa600); }
+    .dialog[data-state="over"] { border-top-color: var(--warning-color, #ffa600); }
     .rng {
       flex: 1 1 auto; min-width: 80px; margin: 0; height: 6px; border-radius: 999px; outline: none;
       -webkit-appearance: none; appearance: none;
@@ -546,6 +562,11 @@
   const TIME_DOMAINS = ['input_datetime'];
   const BUTTON_DOMAINS = ['input_button', 'button', 'script', 'scene'];
   const TYPES = ['toggle', 'slider', 'select', 'time', 'button', 'sensor'];
+  const sameValue = (a, b) => {
+    if (a === undefined || b === undefined || a === '' || b === '') return false;
+    const x = Number(a), y = Number(b);
+    return isFinite(x) && isFinite(y) ? x === y : String(a) === String(b);
+  };
   const domainOf = (id) => String(id).split('.')[0];
   const prettify = (o) => {
     const s = String(o).replace(/_/g, ' ');
@@ -783,8 +804,10 @@
         wrap.innerHTML =
           (lr ? sideBtn('sl', t.left_label) : '') +
           '<button class="sw" type="button" role="switch" aria-checked="false"><span class="track"><span class="knob"></span></span></button>' +
-          (lr ? sideBtn('sr', t.right_label) : '');
+          (lr ? sideBtn('sr', t.right_label) : '') +
+          '<span class="ovr"></span>';
         if (lr) wrap.classList.add('lr');
+        const ovr = wrap.querySelector('.ovr');
         const sw = wrap.querySelector('.sw');
         const sl = wrap.querySelector('.sl');
         const sr = wrap.querySelector('.sr');
@@ -793,12 +816,14 @@
           this._toggleAction(t);
         });
         // Tapping the word of the side that is NOT active flips the switch.
-        if (sl) sl.addEventListener('click', (ev) => { ev.stopPropagation(); if (!sl.classList.contains('active')) this._toggleAction(t); });
-        if (sr) sr.addEventListener('click', (ev) => { ev.stopPropagation(); if (!sr.classList.contains('active')) this._toggleAction(t); });
+        if (sl) sl.addEventListener('click', (ev) => { ev.stopPropagation(); if (!sl.classList.contains('active')) this._toggleAction(t, 'off'); });
+        if (sr) sr.addEventListener('click', (ev) => { ev.stopPropagation(); if (!sr.classList.contains('active')) this._toggleAction(t, 'on'); });
         return {
           el: wrap,
           update: (s) => {
-            sw.setAttribute('aria-checked', String(s.state === 'on'));
+            wrap.classList.toggle('over', s.state === 'over');
+            if (ovr) ovr.textContent = s.state === 'over' ? s.text : '';
+            sw.setAttribute('aria-checked', s.state === 'over' ? 'mixed' : String(s.state === 'on'));
             sw.setAttribute('aria-label', `${s.name}: ${s.text}`);
             sw.disabled = s.state === 'unavailable';
             if (sl) { sl.classList.toggle('active', s.state === 'off'); sl.disabled = s.state === 'unavailable'; }
@@ -1026,6 +1051,16 @@
       if (raw === 'unavailable' || !st || (raw === 'unknown' && t._type === 'toggle')) {
         state = 'unavailable';
         text = 'Unavailable';
+      } else if (t._type === 'toggle' && (t.on_value !== undefined || t.off_value !== undefined)) {
+        // a switch on a number / drop-down: on_value = right side, off_value = left side, anything else = overridden
+        if (sameValue(raw, t.on_value)) { state = 'on'; text = t.on_label || String(t.on_value); }
+        else if (sameValue(raw, t.off_value)) { state = 'off'; text = t.off_label || String(t.off_value); }
+        else {
+          const n = Number(raw);
+          const u = st.attributes.unit_of_measurement;
+          state = 'over';
+          text = `Overridden (${raw !== '' && isFinite(n) ? n : raw}${u ? (u === '%' ? '%' : ' ' + u) : ''})`;
+        }
       } else if (binary && (raw === 'on' || raw === 'off')) {
         state = (raw === 'on') !== !!t.invert ? 'on' : 'off';
         text = state === 'on' ? t.on_label || 'On' : t.off_label || 'Off';
@@ -1052,9 +1087,11 @@
         icon:
           t.icon ||
           (st && st.attributes.icon) ||
-          (t._type === 'toggle' || binary
-            ? state === 'on' ? 'mdi:toggle-switch' : 'mdi:toggle-switch-off-outline'
-            : DEFAULT_ICONS[t._type]),
+          (state === 'over'
+            ? 'mdi:alert-circle-outline'
+            : t._type === 'toggle' || binary
+              ? state === 'on' ? 'mdi:toggle-switch' : 'mdi:toggle-switch-off-outline'
+              : DEFAULT_ICONS[t._type]),
       };
     }
 
@@ -1165,7 +1202,35 @@
     }
 
     // Toggle switch: flips at once, or queues the flip when the row is held.
-    _toggleAction(t) {
+    // A switch on a number / drop-down (on_value / off_value). side = 'on' | 'off' when a word was tapped.
+    _valueToggle(t, side) {
+      const entity = t.entity;
+      const st = this._hass && this._hass.states[entity];
+      if (!st || st.state === 'unavailable' || st.state === 'unknown') return;
+      const pend = this._pend[entity];
+      const cur = pend ? pend.value : st.state;
+      let want;
+      if (side === 'on') want = t.on_value;
+      else if (side === 'off') want = t.off_value;
+      else if (sameValue(cur, t.on_value)) want = t.off_value;
+      else if (sameValue(cur, t.off_value)) want = t.on_value;
+      else {
+        const c = Number(cur), a = Number(t.on_value), b = Number(t.off_value);
+        want = isFinite(c) && isFinite(a) && isFinite(b) ? (Math.abs(c - a) < Math.abs(c - b) ? t.on_value : t.off_value) : t.off_value;
+      }
+      if (want === undefined) return;
+      const dom = domainOf(entity);
+      const isNum = SLIDER_DOMAINS.includes(dom);
+      const run = () => {
+        this._hass.callService(dom, isNum ? 'set_value' : 'select_option', isNum
+          ? { entity_id: entity, value: Number(want) } : { entity_id: entity, option: String(want) });
+      };
+      if (!t._apply) { run(); this._haptic(); return; }
+      this._stage(t, want, st.state, (v) => String(v), run);
+    }
+
+    _toggleAction(t, side) {
+      if (t._type === 'toggle' && (t.on_value !== undefined || t.off_value !== undefined)) { this._valueToggle(t, side); return; }
       const entity = t.entity;
       const st = this._hass && this._hass.states[entity];
       if (!st || (st.state !== 'on' && st.state !== 'off')) return;
