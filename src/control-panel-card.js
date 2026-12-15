@@ -70,7 +70,8 @@
  * Double-tap buttons (fail-safe against fat fingers on a phone):
  *   double_tap: true            # card-wide: every button row needs two taps. The first tap arms it ("Tap again"),
  *                               #   the second within 4 s runs it. A row can opt out with `double_tap: false`.
- *   double_tap_note: "Buttons need a double tap."   # the note printed under the title (set "" to hide it)
+ *                               #   The button reads e.g. "Run (Double Tap)", so no separate note is needed.
+ *   double_tap_note: "Buttons need a double tap."   # optional extra note printed under the title (default: none)
  *
  * Type is picked from the entity domain; force it with  type: toggle | slider | select | time | button | sensor
  * `invert` also works on a binary_sensor shown as a read-only indicator.
@@ -702,8 +703,8 @@
               : `<div class="head">${headIcon}<div class="titles"></div><div class="count"></div></div>`
           }
           ${
-            c.toggles.some((t) => t._dt) && c.double_tap_note !== ''
-              ? `<div class="dtnote">${esc(c.double_tap_note || 'Buttons need a double tap: tap once to arm, tap again to run.')}</div>`
+            c.toggles.some((t) => t._dt) && c.double_tap_note
+              ? `<div class="dtnote">${esc(c.double_tap_note)}</div>`
               : ''
           }
           <div class="list"></div>
@@ -979,6 +980,7 @@
         wrap.innerHTML = '<button class="act" type="button"></button>';
         const b = wrap.firstChild;
         b.textContent = t.button_label || (dom === 'script' ? 'Run' : dom === 'scene' ? 'Apply' : 'Press');
+        if (t._dt) b.textContent += ' (Double Tap)';
         const label = b.textContent;
         let armTimer = null;
         const disarm = () => { clearTimeout(armTimer); armTimer = null; b.classList.remove('armed'); b.textContent = label; };

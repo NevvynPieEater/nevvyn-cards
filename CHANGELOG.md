@@ -4,7 +4,7 @@
 
 - `control-panel-card` 2.4.0: double-tap buttons. `double_tap: true` (card-wide, or per row, with `double_tap: false`
   to opt a row out) makes every button row need two taps: the first arms it ("Tap again", amber), the second within
-  4 s runs it. A note under the title says so (`double_tap_note` changes the words, `""` hides it).
+  4 s runs it. The button's own label says so ("Run (Double Tap)"); `double_tap_note` adds an optional note.
 - `apply.types`: hold only some row types, for example `apply: { types: [slider, select, time] }` holds sliders,
   drop-downs and times behind the Apply bar and leaves switches working at once.
 
