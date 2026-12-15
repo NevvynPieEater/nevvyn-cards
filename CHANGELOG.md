@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0
+
+- `control-panel-card` 2.4.0: double-tap buttons. `double_tap: true` (card-wide, or per row, with `double_tap: false`
+  to opt a row out) makes every button row need two taps: the first arms it ("Tap again", amber), the second within
+  4 s runs it. A note under the title says so (`double_tap_note` changes the words, `""` hides it).
+- `apply.types`: hold only some row types, for example `apply: { types: [slider, select, time] }` holds sliders,
+  drop-downs and times behind the Apply bar and leaves switches working at once.
+
 ## 1.7.0
 
 - `control-panel-card` 2.3.0: toggle rows can print words beside the switch itself. `left_label` is shown for the

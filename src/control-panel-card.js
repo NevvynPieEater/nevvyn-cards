@@ -1,5 +1,5 @@
 /**
- * control-panel-card.js  v2.3.0  (formerly toggle-info-card.js)
+ * control-panel-card.js  v2.4.0  (formerly toggle-info-card.js)
  *
  * A Lovelace card that lists settings (toggles, sliders, selects, times, buttons, read-only values) with
  * a one-line brief for each and a round "?" button. Tapping the "?" opens a
@@ -64,11 +64,19 @@
  *   and time row; a row can then opt out with `apply: false`. Buttons and read-only values are never held.
  *   The same Apply bar shows in the "?" dialog.
  *
+ *   apply: { types: [slider, select, time] }   # card-wide, but only hold these row types (default: toggle, slider,
+ *                               #   select and time). Use it to hold sliders and drop-downs and leave switches alone.
+ *
+ * Double-tap buttons (fail-safe against fat fingers on a phone):
+ *   double_tap: true            # card-wide: every button row needs two taps. The first tap arms it ("Tap again"),
+ *                               #   the second within 4 s runs it. A row can opt out with `double_tap: false`.
+ *   double_tap_note: "Buttons need a double tap."   # the note printed under the title (set "" to hide it)
+ *
  * Type is picked from the entity domain; force it with  type: toggle | slider | select | time | button | sensor
  * `invert` also works on a binary_sensor shown as a read-only indicator.
  */
 (() => {
-  const VERSION = '2.3.0';
+  const VERSION = '2.4.0';
   if (customElements.get('control-panel-card')) return;
 
   /* ---------- tiny helpers ---------- */
@@ -151,6 +159,10 @@
     }
     .rounded .act { border-radius: 18px; }
     .act:disabled, .sel:disabled { opacity: .4; cursor: default; }
+    .act.armed { background: var(--warning-color, #ffa000); border-color: var(--warning-color, #ffa000); color: #000; }
+    .dtnote { padding: 0 6px 8px; font-size: 0.8rem; color: var(--secondary-text-color); }
+    .dark .dtnote { color: #9db8dd; padding: 0 18px 8px; }
+    .lcars .dtnote { color: var(--lc-v); padding: 0 14px 8px 92px; letter-spacing: .08em; }
 
     .row[data-apply="1"] { flex-wrap: wrap; }
     .row[data-pending="1"] { border-left-color: var(--warning-color, #ffa000); }
@@ -595,10 +607,15 @@
         }
         item._type = item.type || resolveType(item.entity);
         item.invert = item.invert === true || item.invert === 'true';
+        item._dt = item._type === 'button' && (item.double_tap !== undefined ? !!item.double_tap : !!config.double_tap);
         item._apply = null;
         const wanted = item.apply !== undefined ? item.apply : config.apply;
-        if (wanted && ['toggle', 'slider', 'select', 'time'].includes(item._type)) {
-          const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+        const obj0 = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+        const heldTypes = item.apply !== undefined && item.apply !== false
+          ? ['toggle', 'slider', 'select', 'time']
+          : Array.isArray(obj0(config.apply).types) ? obj0(config.apply).types : ['toggle', 'slider', 'select', 'time'];
+        if (wanted && ['toggle', 'slider', 'select', 'time'].includes(item._type) && heldTypes.includes(item._type)) {
+          const obj = obj0;
           const a = { ...obj(config.apply), ...obj(item.apply) };
           const confirm = a.confirm === undefined ? 'double_tap' : a.confirm;
           if (!['double_tap', 'tap'].includes(confirm)) {
@@ -683,6 +700,11 @@
                    ${c.subtitle ? `<div class="subtitle">${esc(c.subtitle)}</div>` : ''}
                  </div><div class="count"></div></div>`
               : `<div class="head">${headIcon}<div class="titles"></div><div class="count"></div></div>`
+          }
+          ${
+            c.toggles.some((t) => t._dt) && c.double_tap_note !== ''
+              ? `<div class="dtnote">${esc(c.double_tap_note || 'Buttons need a double tap: tap once to arm, tap again to run.')}</div>`
+              : ''
           }
           <div class="list"></div>
         </ha-card>`;
@@ -957,8 +979,18 @@
         wrap.innerHTML = '<button class="act" type="button"></button>';
         const b = wrap.firstChild;
         b.textContent = t.button_label || (dom === 'script' ? 'Run' : dom === 'scene' ? 'Apply' : 'Press');
+        const label = b.textContent;
+        let armTimer = null;
+        const disarm = () => { clearTimeout(armTimer); armTimer = null; b.classList.remove('armed'); b.textContent = label; };
         b.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          if (t._dt && !armTimer) {
+            b.classList.add('armed');
+            b.textContent = 'Tap again';
+            armTimer = setTimeout(disarm, 4000);
+            return;
+          }
+          if (t._dt) disarm();
           if (dom === 'input_button' || dom === 'button') call('press');
           else if (dom === 'script' || dom === 'scene') call('turn_on');
           else call('turn_on', {}, 'homeassistant');
