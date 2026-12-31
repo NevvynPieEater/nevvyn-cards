@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.0
+
+- `control-panel-card` 2.6.0: optional `footer:` puts one box under the card. Held changes are listed there with
+  Undo changes and Apply changes (no bar under each row), `actions` add buttons such as Cancel and Confirm (second
+  tap needed, `show_when` to show only when relevant), and `on_apply` presses a button after Apply has written
+  everything. Nothing changes for cards without `footer:`.
+
 ## 1.9.1
 
 - `control-panel-card` 2.5.0: a side-to-side switch can now sit on a number or drop-down. Give the row

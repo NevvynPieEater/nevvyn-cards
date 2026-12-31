@@ -74,6 +74,20 @@
  *   apply: { types: [slider, select, time] }   # card-wide, but only hold these row types (default: toggle, slider,
  *                               #   select and time). Use it to hold sliders and drop-downs and leave switches alone.
  *
+ * One Apply box for the whole card (footer):
+ *   footer:
+ *     title: Not applied yet      # heading of the box when changes are waiting
+ *     note: Buttons need a second tap.          # optional small print under the buttons
+ *     on_apply: input_button.ev_smart_confirm   # optional: pressed after Apply changes has written everything
+ *     actions:                    # buttons that sit in the box; each needs a second tap (confirm: tap for one)
+ *       - entity: input_button.ev_smart_cancel
+ *         label: Cancel charge
+ *       - entity: input_button.ev_smart_confirm
+ *         label: Confirm
+ *         show_when: { entity: input_boolean.ev_awaiting_confirm, state: "on" }
+ *         hide_when_pending: true # hidden while changes are waiting (Apply changes covers it)
+ *   With footer: and apply:, held rows get no bar of their own; every change is listed in the one box.
+ *
  * Double-tap buttons (fail-safe against fat fingers on a phone):
  *   double_tap: true            # card-wide: every button row needs two taps. The first tap arms it ("Tap again"),
  *                               #   the second within 4 s runs it. A row can opt out with `double_tap: false`.
@@ -84,7 +98,7 @@
  * `invert` also works on a binary_sensor shown as a read-only indicator.
  */
 (() => {
-  const VERSION = '2.5.0';
+  const VERSION = '2.6.0';
   if (customElements.get('control-panel-card')) return;
 
   /* ---------- tiny helpers ---------- */
@@ -197,6 +211,16 @@
     .apb.go { background: var(--tic-accent); border-color: var(--tic-accent); color: #fff; }
     .apb.go.armed { background: var(--warning-color, #ffa000); border-color: var(--warning-color, #ffa000); color: #000; }
     .rounded .apb { border-radius: 18px; }
+    .foot { display: none; }
+    ha-card .foot:not(:empty) { display: block; margin: 10px 12px 12px; padding: 10px 12px; border: 1px solid var(--divider-color); border-radius: 12px; }
+    ha-card .foot.pending { border-color: var(--warning-color, #ffa000); }
+    .foot .ftitle { font-size: 0.8rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--warning-color, #ffa000); margin-bottom: 6px; }
+    .foot .fline { font-size: 0.9rem; color: var(--primary-text-color); margin: 2px 0; }
+    .foot .fline span { color: var(--secondary-text-color); }
+    .foot .fbtns { display: flex; gap: 8px; margin-top: 8px; }
+    .foot .fbtns:first-child { margin-top: 0; }
+    .foot .apb { flex: 1 1 0; min-height: 40px; }
+    .foot .fnote { font-size: 0.75rem; color: var(--secondary-text-color); margin-top: 6px; text-align: center; }
   `;
 
   const DARK_CTL = `
@@ -214,6 +238,11 @@
     .dark .apb { color: #cfe1f7; border-color: rgba(255,255,255,.25); }
     .dark .apb.go { background: linear-gradient(135deg, #0d8bff, #0055b3); border-color: transparent; color: #fff; }
     .dark .apb.go.armed { background: #ffb020; color: #1b1200; }
+    .dark .apb.armed { background: #ffb020; border-color: #ffb020; color: #1b1200; }
+    .dark .foot .fline { color: #fff; }
+    .dark .foot .fline span { color: #9db8dd; }
+    ha-card.dark .foot { border-color: rgba(255,255,255,.12); }
+    ha-card.dark .foot.pending { border-color: #8a6a2a; }
     .dark .row[data-pending="1"] { border-left-color: #ffb020; }
   `;
 
@@ -241,6 +270,8 @@
     .lcars .apb { border: 0; background: var(--lc-v); color: #000; border-radius: 999px; letter-spacing: .1em; text-transform: uppercase; padding: 8px 18px; }
     .lcars .apb.go { background: var(--lc-o); }
     .lcars .apb.go.armed { background: var(--lc-t); }
+    .lcars .apb.armed { background: var(--lc-t); }
+    .lcars .foot .fline { color: var(--lc-t); }
     .lcars .row[data-pending="1"] { --blk: var(--lc-t); }
   `;
 
@@ -664,7 +695,24 @@
       const corners = config.line_style
         ? (config.line_style === 'curved' ? 'rounded' : 'angular')
         : ((config.corners || legacyCorners || 'angular') === 'rounded' ? 'rounded' : 'angular');
-      this._config = { ...config, style, corners, toggles };
+      let footer = null;
+      if (config.footer) {
+        const f = config.footer;
+        const actions = Array.isArray(f.actions) ? f.actions : [];
+        actions.forEach((a, i) => {
+          if (!a || !ENTITY_RE.test(a.entity || '') || !BUTTON_DOMAINS.includes(domainOf(a.entity))) {
+            throw new Error(`control-panel-card: footer.actions[${i}] needs a button, input_button, script or scene entity`);
+          }
+          if (a.show_when && !ENTITY_RE.test(a.show_when.entity || '')) {
+            throw new Error(`control-panel-card: footer.actions[${i}].show_when needs a valid "entity"`);
+          }
+        });
+        if (f.on_apply && (!ENTITY_RE.test(f.on_apply) || !BUTTON_DOMAINS.includes(domainOf(f.on_apply)))) {
+          throw new Error('control-panel-card: footer.on_apply must be a button, input_button, script or scene entity');
+        }
+        footer = { ...f, actions };
+      }
+      this._config = { ...config, style, corners, toggles, footer };
       Object.values(this._pendTimers || {}).forEach(clearTimeout);
       Object.values(this._armTimers || {}).forEach(clearTimeout);
       this._pend = {};
@@ -729,11 +777,13 @@
               : ''
           }
           <div class="list"></div>
+          <div class="foot"></div>
         </ha-card>`;
       this._countEl = root.querySelector('.count');
       const list = root.querySelector('.list');
       this._rows = [];
       let lastGroup = null;
+      this._foot = c.footer ? this._makeFooter(root.querySelector('.foot')) : null;
 
       c.toggles.forEach((t, i) => {
         if (t.group && t.group !== lastGroup) {
@@ -756,7 +806,7 @@
           <button class="help" type="button" title="What does this do?"><span>?</span></button>`;
         const ctl = this._control(t);
         row.appendChild(ctl.el);
-        const bar = t._apply ? this._makeBar(t) : null;
+        const bar = t._apply && !c.footer ? this._makeBar(t) : null;
         if (bar) {
           row.dataset.apply = '1';
           row.appendChild(bar.el);
@@ -792,8 +842,9 @@
       const dom = domainOf(entity);
       const call = (service, data, d = dom) => {
         if (!this._hass) return;
-        this._hass.callService(d, service, { entity_id: entity, ...data });
+        const done = this._hass.callService(d, service, { entity_id: entity, ...data });
         this._haptic();
+        return done;
       };
       const wrap = document.createElement('div');
       wrap.className = `ctl ${t._type}`;
@@ -1115,6 +1166,7 @@
         }
         r.help.setAttribute('aria-label', `About ${s.name}`);
       });
+      if (this._foot) this._foot.update();
       if (this._countEl) {
         this._countEl.textContent = n ? `${on} of ${n} on` : '';
         this._countEl.style.display = n ? '' : 'none';
@@ -1149,7 +1201,7 @@
       this._update();
     }
 
-    _applyPending(t) {
+    _applyPending(t, batch) {
       const key = t.entity;
       const p = this._pend[key];
       if (!p) return;
@@ -1157,9 +1209,98 @@
       clearTimeout(this._armTimers[key]);
       delete this._pend[key];
       this._armed[key] = false;
-      p.run();
+      const done = p.run();
       this._haptic();
       this._update();
+      // Applied from the "?" dialog of a card with a footer: press on_apply once nothing else is waiting.
+      const f = this._config.footer;
+      if (f && f.on_apply && !batch && !Object.keys(this._pend).length) {
+        Promise.resolve(done).then(() => this._press(f.on_apply));
+      }
+      return done;
+    }
+
+    _press(entity) {
+      if (!this._hass) return;
+      const dom = domainOf(entity);
+      const service = dom === 'input_button' || dom === 'button' ? 'press' : 'turn_on';
+      return this._hass.callService(dom, service, { entity_id: entity });
+    }
+
+    /* --- the one box under the card (footer:) --- */
+
+    async _applyAll() {
+      const held = this._config.toggles.filter((t) => this._pend[t.entity]);
+      if (!held.length) return;
+      // Write every change first, so whatever on_apply starts sees the new values.
+      await Promise.all(held.map((t) => this._applyPending(t, true)));
+      if (this._config.footer.on_apply) await this._press(this._config.footer.on_apply);
+    }
+
+    _footAct(act) {
+      const f = this._config.footer;
+      if (act === 'undo') { Object.keys(this._pend).forEach((k) => this._cancelPending(k)); return; }
+      const key = `foot:${act}`;
+      const a = act === 'apply' ? null : f.actions[Number(act)];
+      if ((a ? a.confirm : f.confirm) !== 'tap' && !this._armed[key]) {
+        this._armed[key] = true;
+        clearTimeout(this._armTimers[key]);
+        this._armTimers[key] = setTimeout(() => { this._armed[key] = false; this._update(); }, 4000);
+        this._update();
+        return;
+      }
+      clearTimeout(this._armTimers[key]);
+      this._armed[key] = false;
+      if (a) {
+        // Cancelling or confirming drops anything not applied, so nothing is written afterwards.
+        Object.keys(this._pend).forEach((k) => this._cancelPending(k));
+        this._press(a.entity);
+        this._haptic();
+        this._update();
+      } else this._applyAll();
+    }
+
+    _makeFooter(el) {
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const b = ev.target.closest('[data-act]');
+        if (b) this._footAct(b.dataset.act);
+      });
+      return {
+        update: () => {
+          const f = this._config.footer;
+          const held = this._config.toggles.filter((t) => this._pend[t.entity]);
+          const btn = (act, label, go) => {
+            const armed = !!this._armed[`foot:${act}`];
+            return `<button class="apb${go ? ' go' : ''}${armed ? ' armed' : ''}" type="button" data-act="${act}">${esc(armed ? 'Tap again' : label)}</button>`;
+          };
+          const actions = f.actions.map((a, i) => {
+            if (held.length && a.hide_when_pending) return '';
+            const w = a.show_when;
+            if (w) {
+              const st = this._hass.states[w.entity];
+              if (!st || st.state !== String(w.state === undefined ? 'on' : w.state)) return '';
+            }
+            return btn(String(i), a.label || a.entity, !!a.primary);
+          }).join('');
+          let html = '';
+          if (held.length) {
+            const lines = held.map((t) => {
+              const p = this._pend[t.entity];
+              const st = this._hass.states[t.entity];
+              const name = t.name || (st && st.attributes.friendly_name) || t.entity;
+              return `<div class="fline">${esc(name)} <span>${esc(p.fmt(p.from))} &rarr;</span> <b>${esc(p.fmt(p.value))}</b></div>`;
+            }).join('');
+            html = `<div class="ftitle">${esc(f.title || 'Not applied yet')}</div>${lines}
+              <div class="fbtns">${btn('undo', f.undo_label || 'Undo changes', false)}${btn('apply', f.apply_label || 'Apply changes', true)}</div>`;
+          }
+          if (actions) html += `<div class="fbtns">${actions}</div>`;
+          if (html && f.note) html += `<div class="fnote">${esc(f.note)}</div>`;
+          el.classList.toggle('pending', held.length > 0);
+          el.classList.toggle('empty', !html);
+          if (el._h !== html) { el._h = html; el.innerHTML = html; }
+        },
+      };
     }
 
     _barAct(t, act) {
@@ -1222,7 +1363,7 @@
       const dom = domainOf(entity);
       const isNum = SLIDER_DOMAINS.includes(dom);
       const run = () => {
-        this._hass.callService(dom, isNum ? 'set_value' : 'select_option', isNum
+        return this._hass.callService(dom, isNum ? 'set_value' : 'select_option', isNum
           ? { entity_id: entity, value: Number(want) } : { entity_id: entity, option: String(want) });
       };
       if (!t._apply) { run(); this._haptic(); return; }
@@ -1239,7 +1380,7 @@
       const want = (pend ? pend.value : st.state) === 'on' ? 'off' : 'on';
       const fmt = (v) => ((v === 'on') !== !!t.invert ? t.on_label || 'On' : t.off_label || 'Off');
       this._stage(t, want, st.state, fmt, () => {
-        this._hass.callService('homeassistant', want === 'on' ? 'turn_on' : 'turn_off', { entity_id: entity });
+        return this._hass.callService('homeassistant', want === 'on' ? 'turn_on' : 'turn_off', { entity_id: entity });
       });
     }
 
